@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -30,6 +30,15 @@ function withTempDir(fn) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("MCP manifest leaves config paths to the parent environment", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../.mcp.json", import.meta.url), "utf8"));
+  const entry = manifest["openviking-memory"];
+  const env = entry.env ?? {};
+
+  assert.equal(Object.hasOwn(env, "OPENVIKING_CC_CONFIG_FILE"), false);
+  assert.equal(Object.hasOwn(env, "OPENVIKING_CONFIG_FILE"), false);
+});
 
 test("local mode reads apiKey and port fallback from ov.conf", () => {
   withTempDir((dir) => {
