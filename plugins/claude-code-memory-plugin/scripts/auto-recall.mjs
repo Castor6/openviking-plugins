@@ -10,11 +10,14 @@
  * Ported from openclaw-plugin/ auto-recall logic in index.ts + memory-ranking.ts.
  */
 
+import { resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { createLogger } from "./debug-log.mjs";
 
-const cfg = loadConfig();
-const { log, logError } = createLogger("auto-recall");
+let cfg;
+let log = () => {};
+let logError = () => {};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -249,11 +252,83 @@ async function readMemoryContent(uri) {
   return null;
 }
 
+const CJK_RE = /[\u3000-\u9fff\uf900-\ufaff]/g;
+
+export function truncateContent(text, maxChars) {
+  const trimmed = (text || "").trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  let end = maxChars;
+  const last = trimmed.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return trimmed.slice(0, end) + "...";
+}
+
+export function estimateTokens(text) {
+  if (!text) return 0;
+  const cjkMatches = text.match(CJK_RE);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  return cjkCount + Math.ceil((text.length - cjkCount) / 4);
+}
+
+export async function resolveItemContent(item, options, readContentFn = readMemoryContent) {
+  const preferAbstract = options.recallPreferAbstract !== false;
+  const maxChars = Math.max(50, Math.floor(options.recallMaxContentChars ?? 500));
+  const summary = (item.abstract || item.overview || "").trim();
+
+  let content;
+  if (preferAbstract && summary) {
+    content = summary;
+  } else if (item.level === 2) {
+    let body = null;
+    try {
+      body = await readContentFn(item.uri);
+    } catch {
+      body = null;
+    }
+    content = (body && body.trim()) || summary || item.uri;
+  } else {
+    content = summary || item.uri;
+  }
+
+  return truncateContent(content, maxChars);
+}
+
+export async function buildMemoryContext(memories, options, readContentFn = readMemoryContent) {
+  const tokenBudget = Math.max(100, Math.floor(options.recallTokenBudget ?? 2000));
+  const resolved = await Promise.all(
+    memories.map(async (item) => {
+      const content = await resolveItemContent(item, options, readContentFn);
+      return `- [${item.category || "memory"}] ${content}`;
+    }),
+  );
+
+  const header =
+    "<relevant-memories>\n" +
+    "The following long-term memories from OpenViking may be relevant to this conversation:\n";
+  const footer = "\n</relevant-memories>";
+  let usedTokens = estimateTokens(header + footer);
+  const lines = [];
+
+  for (const line of resolved) {
+    const lineTokens = estimateTokens(line + "\n");
+    if (lines.length > 0 && usedTokens + lineTokens > tokenBudget) {
+      break;
+    }
+    lines.push(line);
+    usedTokens += lineTokens;
+  }
+
+  return header + lines.join("\n") + footer;
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
 async function main() {
+  cfg = loadConfig();
+  ({ log, logError } = createLogger("auto-recall"));
+
   if (!cfg.autoRecall) {
     log("skip", { stage: "init", reason: "autoRecall disabled" });
     approve();
@@ -336,24 +411,13 @@ async function main() {
 
   log("picked", { pickedCount: memories.length, uris: memories.map(m => m.uri) });
 
-  // Read full content for leaf memories
-  const lines = await Promise.all(
-    memories.map(async (item) => {
-      if (item.level === 2) {
-        const content = await readMemoryContent(item.uri);
-        if (content) return `- [${item.category || "memory"}] ${content}`;
-      }
-      return `- [${item.category || "memory"}] ${(item.abstract || item.overview || item.uri).trim()}`;
-    })
-  );
-
-  const memoryContext =
-    "<relevant-memories>\n" +
-    "The following long-term memories from OpenViking may be relevant to this conversation:\n" +
-    lines.join("\n") + "\n" +
-    "</relevant-memories>";
-
+  const memoryContext = await buildMemoryContext(memories, cfg, readMemoryContent);
   approve(memoryContext);
 }
 
-main().catch((err) => { logError("uncaught", err); approve(); });
+const isDirectRun =
+  process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1]);
+
+if (isDirectRun) {
+  main().catch((err) => { logError("uncaught", err); approve(); });
+}
