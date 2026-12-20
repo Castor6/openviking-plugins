@@ -160,6 +160,9 @@ export function loadConfig() {
     // Recall
     autoRecall: file.autoRecall !== false,
     recallLimit: Math.max(1, Math.floor(num(file.recallLimit, 6))),
+    recallPreferAbstract: file.recallPreferAbstract !== false,
+    recallMaxContentChars: Math.max(50, Math.floor(num(file.recallMaxContentChars, 500))),
+    recallTokenBudget: Math.max(100, Math.floor(num(file.recallTokenBudget, 2000))),
     scoreThreshold: Math.min(1, Math.max(0, num(file.scoreThreshold, 0.01))),
     minQueryLength: Math.max(1, Math.floor(num(file.minQueryLength, 3))),
     logRankingDetails: bool(file.logRankingDetails),

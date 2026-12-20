@@ -60,8 +60,33 @@ test("local mode reads apiKey and port fallback from ov.conf", () => {
     assert.equal(cfg.baseUrl, "http://127.0.0.1:2048");
     assert.equal(cfg.apiKey, "local-root-key");
     assert.equal(cfg.recallLimit, 9);
+    assert.equal(cfg.recallPreferAbstract, true);
+    assert.equal(cfg.recallMaxContentChars, 500);
+    assert.equal(cfg.recallTokenBudget, 2000);
     assert.equal(cfg.configPath, clientConfigPath);
     assert.equal(cfg.serverConfigPath, serverConfigPath);
+  });
+});
+
+test("recall cap options accept overrides and enforce safe minimums", () => {
+  withTempDir((dir) => {
+    const clientConfigPath = join(dir, "client-config.json");
+
+    writeJson(clientConfigPath, {
+      mode: "local",
+      recallPreferAbstract: false,
+      recallMaxContentChars: 800,
+      recallTokenBudget: 1500,
+    });
+
+    const cfg = withEnv(
+      { OPENVIKING_CC_CONFIG_FILE: clientConfigPath },
+      () => loadConfig(),
+    );
+
+    assert.equal(cfg.recallPreferAbstract, false);
+    assert.equal(cfg.recallMaxContentChars, 800);
+    assert.equal(cfg.recallTokenBudget, 1500);
   });
 });
 
